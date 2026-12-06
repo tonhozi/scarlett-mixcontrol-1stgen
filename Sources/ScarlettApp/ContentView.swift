@@ -61,6 +61,7 @@ struct ContentView: View {
                     .frame(width: 1)
                     .ignoresSafeArea(edges: .top)
                 detail
+                    .disabled(!state.hardwareControlsEnabled)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,6 +75,25 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 12) {
+                Label(state.hardwareControlsEnabled ? "Hardware controls enabled" : "Monitoring only",
+                      systemImage: state.hardwareControlsEnabled ? "lock.open" : "lock")
+                    .font(.callout.bold())
+                Text(state.hardwareControlsEnabled
+                     ? "Changes you make will be sent to the Scarlett."
+                     : "Your current mix is preserved. Enable controls to make changes.")
+                    .font(.caption)
+                Spacer()
+                Button(state.hardwareControlsEnabled ? "Lock controls" : "Enable controls") {
+                    state.userSetHardwareControlsEnabled(!state.hardwareControlsEnabled)
+                }
+                .disabled(!state.isConnected)
+            }
+            .padding(12)
+            .background(Theme.panel)
+            .foregroundStyle(Theme.textPrimary)
+        }
         .onAppear { AppController.shared.openWindowAction = openWindow }
         // The sidebar's power button sits by the Settings gear, so it
         // asks first; Cmd+Q and the panel's Quit item don't.
@@ -415,7 +435,7 @@ struct RoutingView: View {
                     }
                 }
 
-                Text("Tip: routing reads always return 00 00 on 1st-gen Scarletts — this app remembers your last setup in UserDefaults and re-pushes it to the device on launch.")
+                Text("Existing output and capture routes are not verified by this app. The selectors show your last choices, or Off when unknown. Opening the app preserves the device's routing; a new selection changes only that route.")
                     .font(.caption).foregroundStyle(Theme.textSecondary)
             }
             .padding(24)

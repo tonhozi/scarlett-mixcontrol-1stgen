@@ -24,7 +24,7 @@ APP_DIR="$BUILD_ROOT/$APP_NAME.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES_DIR="$CONTENTS/Resources"
-BUNDLE_ID="dev.marekkramar.ScarlettMixControl"
+BUNDLE_ID="dev.tonhozi.ScarlettMixControl"
 EXE_NAME="ScarlettMixControl"
 # Version shown in-app and in the bundle. CI passes the release tag via
 # APP_VERSION; local builds derive it from git ("0.2.0-6-ga258ff3-dirty", or

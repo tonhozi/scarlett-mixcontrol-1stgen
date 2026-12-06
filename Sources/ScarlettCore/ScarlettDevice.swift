@@ -78,6 +78,12 @@ public final class ScarlettDevice {
 
     private let service: io_service_t
     private let iface: DeviceIface
+    private let writeAccess = USBWriteAccess()
+    private let transferLock = NSLock()
+
+    public func setWritesEnabled(_ enabled: Bool) {
+        writeAccess.setEnabled(enabled)
+    }
 
     /// Open the first 1st-gen Scarlett we find on the bus.  Tries each
     /// `DeviceProfile.all` PID in turn; the matching profile is exposed
@@ -145,32 +151,47 @@ public final class ScarlettDevice {
 
     /// Class request, OUT (Host→Device).  bmRequestType = 0x21.
     public func controlOut(cmd: UInt8, value: UInt16, index: UInt16, data: [UInt8]) throws {
-        var buf = data
-        let len = UInt16(buf.count)
-        let kr = buf.withUnsafeMutableBufferPointer { bp -> IOReturn in
-            var req = IOUSBDevRequest(
-                bmRequestType: 0x21,
-                bRequest: cmd,
-                wValue: value,
-                wIndex: index,
-                wLength: len,
-                pData: bp.baseAddress,
-                wLenDone: 0
-            )
-            return iface.pointee!.pointee.DeviceRequest(iface, &req)
-        }
-        guard kr == kIOReturnSuccess else {
-            throw ScarlettError.ioReturn(
-                String(format: "controlOut(cmd=0x%02x val=0x%04x idx=0x%04x len=%d)",
-                       cmd, value, index, data.count),
-                kr
-            )
+        try writeAccess.withWriteAccess {
+            guard data.count <= Int(UInt16.max) else {
+                throw ScarlettError.invalidArgument("USB write payload is too large")
+            }
+            // This command is documented upstream to hang the device firmware.
+            // Block it here as well as in the UI, including raw CLI requests.
+            guard !(index == 0x1400 && (0x0a01...0x0a05).contains(value)) else {
+                throw ScarlettError.invalidArgument("monitor mono is disabled due to a known firmware hang")
+            }
+            transferLock.lock()
+            defer { transferLock.unlock() }
+            var buf = data
+            let len = UInt16(buf.count)
+            let kr = buf.withUnsafeMutableBufferPointer { bp -> IOReturn in
+                var req = IOUSBDevRequest(
+                    bmRequestType: 0x21,
+                    bRequest: cmd,
+                    wValue: value,
+                    wIndex: index,
+                    wLength: len,
+                    pData: bp.baseAddress,
+                    wLenDone: 0
+                )
+                return iface.pointee!.pointee.DeviceRequest(iface, &req)
+            }
+            guard kr == kIOReturnSuccess else {
+                throw ScarlettError.ioReturn(
+                    String(format: "controlOut(cmd=0x%02x val=0x%04x idx=0x%04x len=%d)",
+                           cmd, value, index, data.count),
+                    kr
+                )
+            }
         }
     }
 
     /// Class request, IN (Device→Host).  bmRequestType = 0xa1.
     public func controlIn(cmd: UInt8, value: UInt16, index: UInt16, length: UInt16) throws -> [UInt8] {
+        transferLock.lock()
+        defer { transferLock.unlock() }
         var buf = [UInt8](repeating: 0, count: Int(length))
+        var received: UInt32 = 0
         let kr = buf.withUnsafeMutableBufferPointer { bp -> IOReturn in
             var req = IOUSBDevRequest(
                 bmRequestType: 0xa1,
@@ -181,7 +202,9 @@ public final class ScarlettDevice {
                 pData: bp.baseAddress,
                 wLenDone: 0
             )
-            return iface.pointee!.pointee.DeviceRequest(iface, &req)
+            let result = iface.pointee!.pointee.DeviceRequest(iface, &req)
+            received = req.wLenDone
+            return result
         }
         guard kr == kIOReturnSuccess else {
             throw ScarlettError.ioReturn(
@@ -189,6 +212,11 @@ public final class ScarlettDevice {
                        cmd, value, index, length),
                 kr
             )
+        }
+        guard received == UInt32(length) else {
+            throw ScarlettError.invalidArgument(String(format:
+                "short USB read (cmd=0x%02x value=0x%04x index=0x%04x): expected %d bytes, received %d",
+                cmd, value, index, length, received))
         }
         return buf
     }

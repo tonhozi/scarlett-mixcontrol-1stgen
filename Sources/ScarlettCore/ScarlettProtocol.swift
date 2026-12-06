@@ -282,6 +282,8 @@ public enum SignalOut: UInt16 {
 /// Bus attenuation: -∞ .. 0 dB → 2 bytes LE.
 /// Clamps at -128 dB and 0 dB.
 public func attenuationBytes(db: Double) -> [UInt8] {
+    // Non-finite input must never trap during conversion or become full gain.
+    guard db.isFinite else { return [0x00, 0x80] }
     if db <= -128 { return [0x00, 0x80] }
     if db >= 0    { return [0x00, 0x00] }
     let raw = Int(floor(65536.5 + 256.0 * db))
@@ -290,6 +292,9 @@ public func attenuationBytes(db: Double) -> [UInt8] {
 
 /// Mixer-matrix per-cell gain: -128 .. +6 dB → 2 bytes LE.
 public func gainBytes(db: Double) -> [UInt8] {
+    guard db.isFinite else { return [0x00, 0x80] }
+    if db <= -128 { return [0x00, 0x80] }
+    if db >= 6 { return [0x00, 0x06] }
     var v = Int(floor(db + 0.5))
     if v <= -128 { return [0x00, 0x80] }
     if v > 6     { return [0x00, 0x06] }
@@ -391,6 +396,9 @@ extension ScarlettDevice {
     /// Set sample rate in Hz (44100, 48000, 88200, 96000).
     /// CAUTION: changing rate while audio is streaming will glitch usbaudiod.
     public func setSampleRate(_ hz: UInt32) throws {
+        guard [44100, 48000, 88200, 96000].contains(hz) else {
+            throw ScarlettError.invalidArgument("unsupported sample rate \(hz)")
+        }
         let bytes: [UInt8] = [
             UInt8(hz & 0xff),
             UInt8((hz >> 8) & 0xff),
@@ -632,7 +640,8 @@ extension ScarlettDevice {
 
     public func getMixerSource(channel: Int) throws -> SignalSource {
         guard (0...17).contains(channel) else { throw ScarlettError.invalidArgument("mixer channel must be 0..17") }
-        let r = try controlIn(cmd: 0x01, value: 0x0600 + UInt16(channel), index: 0x3200, length: 2)
+        // The 18i8 returns a one-byte selector, not the two-byte SET payload.
+        let r = try controlIn(cmd: 0x01, value: 0x0600 + UInt16(channel), index: 0x3200, length: 1)
         return profile.signalSource(fromWireByte: r[0])
     }
 

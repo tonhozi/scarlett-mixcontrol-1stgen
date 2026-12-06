@@ -1,3 +1,11 @@
+> **Reviewed local fork:** this branch starts in **Monitoring only** mode
+> and preserves the interface's existing mix. Hardware writes stay locked
+> until controls are explicitly enabled for the current connection. Automatic
+> update checks and experimental CLI write probes are removed. The diagnostic
+> CLI is read-only. See [AUDIT.md](AUDIT.md) for findings, hardware checks, and
+> remaining limitations; the upstream feature description below is not a
+> claim that every feature has been validated in this fork.
+
 <div align="center">
 
 <img src="Sources/ScarlettApp/Resources/AppIcon.png" alt="App icon" width="160" height="160" />

@@ -28,6 +28,22 @@ final class MixerState {
     var connection: ConnectionState = .waiting
     var firmware: String = "—"
     var serial: String = "—"
+    private(set) var hardwareControlsEnabled = false
+
+    /// Unlocking permits future user edits; it never reapplies a saved mix.
+    func userSetHardwareControlsEnabled(_ enabled: Bool) {
+        guard let device, isConnected else { return }
+        device.setWritesEnabled(enabled)
+        hardwareControlsEnabled = enabled
+        logEvent(.info, "Controls", enabled
+            ? "Hardware controls enabled for this connection"
+            : "Hardware controls locked; monitoring only")
+    }
+
+    private func lockHardwareControls() {
+        device?.setWritesEnabled(false)
+        hardwareControlsEnabled = false
+    }
 
     /// Active device profile — falls back to 8i6 layout before connect.
     var profile: DeviceProfile { device?.profile ?? .scarlett8i6 }
@@ -276,10 +292,11 @@ final class MixerState {
     }
 
     /// Try to (re-)open the device and refresh all state.  Idempotent.
-    /// On success: switches to `.connected` and re-pushes persisted routes.
+    /// On success: reads hardware state and starts with controls locked.
     /// On `deviceNotFound`: switches to `.waiting` (silent — happens at idle).
     /// On any other failure: switches to `.disconnected(reason)`.
     func attemptConnect() {
+        lockHardwareControls()
         let wasConnected = isConnected
         do {
             let dev = try ScarlettDevice()
@@ -295,18 +312,11 @@ final class MixerState {
             self.device = dev
             restoringProfileState = true
             prepareState(for: dev.profile)
-            if let bcd = dev.firmwareBCD() {
-                let hi = (bcd >> 8) & 0xff
-                let lo = bcd & 0xff
-                let major = (hi >> 4) * 10 + (hi & 0xf)
-                let minor = (lo >> 4) * 10 + (lo & 0xf)
-                self.firmware = String(format: "v%d.%02d", major, minor)
-            }
+            if let version = dev.firmwareBCD() { self.firmware = String(version) }
             self.serial = dev.serialNumber() ?? "—"
             refreshFromDevice()
             loadPersistedState()
             restoringProfileState = false
-            ensurePinnedDawChannels()
             if !wasConnected {
                 logEvent(.info, "Connection",
                          "Connected to \(dev.profile.displayName) (firmware \(firmware), serial \(serial))")
@@ -392,6 +402,7 @@ final class MixerState {
                     self.logEvent(.warning, "Core Audio",
                                   "\(self.profile.displayName) disappeared from Core Audio device list")
                     if self.isConnected {
+                        self.lockHardwareControls()
                         self.device = nil
                         self.connection = .disconnected("Removed from Core Audio")
                         self.peaks = .empty
@@ -576,7 +587,8 @@ final class MixerState {
         let profile = self.profile
         ensureRouteSlots(for: profile)
 
-        // Routes — re-push to device so it actually honors them.
+        // Last app-known routes are display hints only: hardware routing
+        // readback is unreliable. Never replay them on launch/reconnect.
         if let data = defaults.data(forKey: routesKey(for: profile)),
            let dict = try? JSONDecoder().decode([UInt16: UInt8].self, from: data) {
             let validOutputs = Set(profile.physicalOutputs.map(\.wValue))
@@ -585,9 +597,6 @@ final class MixerState {
                       let bus = MixBus(rawValue: busRaw),
                       profile.supportedWireByte(for: bus) != nil else { continue }
                 routes[routeRaw] = bus
-                if let dev = device {
-                    writeAsync { try? dev.setRouteSource(wValue: routeRaw, from: bus) }
-                }
             }
         }
 
@@ -636,26 +645,10 @@ final class MixerState {
            m.mutes.count  == 18, m.solos.count == 18,
            m.sources.count == 18, m.names.count == 18
         {
-            mixerLevels = m.levels
-            mixerPans = m.pans
-            mixerMutes = m.mutes
-            mixerSolos = m.solos
+            // Gain/source state comes from the hardware reads above. Restore
+            // only presentation metadata, not a stale saved hardware mix.
             mixerNames = m.names
-            linkedPairs = Set(m.linkedLefts)
-            for ch in 0..<18 {
-                if let v = SignalSource(rawValue: m.sources[ch]),
-                   profile.supportedWireByte(for: v) != nil {
-                    mixerSources[ch] = v
-                }
-            }
-            if device != nil {
-                pushMatrixSourcesToDevice()
-                for ch in 0..<18 {
-                    for bus in matrixBuses {
-                        pushCellGain(channel: ch, bus: bus)
-                    }
-                }
-            }
+            linkedPairs = Set(m.linkedLefts.filter { (0..<17).contains($0) && $0.isMultiple(of: 2) })
         }
 
         if let data = defaults.data(forKey: Self.presetsKey),
@@ -673,9 +666,7 @@ final class MixerState {
             }
         }
 
-        if !defaults.bool(forKey: firstLaunchDoneKey(for: profile)) {
-            showFirstLaunchPrompt = true
-        }
+        // Preserve the current device configuration on first launch too.
     }
 
     /// Called when the user picks "Apply defaults" from the first-launch
@@ -941,6 +932,7 @@ final class MixerState {
                     }
                     self.metersStale = true
                     if Self.isDisconnectError(error) {
+                        self.lockHardwareControls()
                         self.logEvent(.error, "Connection", "Device disconnected during transfer")
                         self.device = nil
                         self.connection = .disconnected("\(error)")
@@ -1493,6 +1485,9 @@ final class MixerState {
 
     /// Push a preset's routes and matrix to the device.
     private func applyPreset(_ preset: ScarlettPreset) throws {
+        guard hardwareControlsEnabled else {
+            throw ScarlettError.invalidArgument("enable hardware controls before loading a snapshot")
+        }
         guard let dev = device else { throw ScarlettPresetError.notConnected }
         try validate(preset, for: dev.profile)
 

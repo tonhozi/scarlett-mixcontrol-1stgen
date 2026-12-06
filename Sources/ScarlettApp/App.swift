@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Activation policy (Dock icon or menu bar only) and whether the
         // mixer window stays open at launch.
         AppController.shared.finishLaunching()
-        UpdateChecker.shared.startPeriodicChecks()
+        // This locally reviewed build does not contact an update service.
 
         // Runtime icon comes from Contents/Resources/AppIcon.icns (CFBundleIconFile).
         // No NSApp.applicationIconImage override — avoids lockFocus drawing and
@@ -80,6 +80,7 @@ struct ScarlettApp: App {
                     importSnapshot(state: state)
                 }
                 .keyboardShortcut("o", modifiers: [.command])
+                .disabled(!state.hardwareControlsEnabled)
             }
         }
 
@@ -101,6 +102,7 @@ struct ScarlettApp: App {
             set: { if $0 != showInMenuBar { AppController.shared.showInMenuBar = $0 } }
         )) {
             MenuBarPanel(state: state)
+                .disabled(!state.hardwareControlsEnabled)
         } label: {
             MenuBarIcon(state: state)
         }

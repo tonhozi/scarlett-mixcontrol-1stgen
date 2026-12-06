@@ -22,7 +22,8 @@ let package = Package(
         .executableTarget(
             name: "ScarlettApp",
             dependencies: ["ScarlettCore"],
-            path: "Sources/ScarlettApp"
+            path: "Sources/ScarlettApp",
+            exclude: ["Resources"]
             // AppIcon.png lives under Sources/ScarlettApp/Resources/ for
             // scripts/make-app.sh only — do NOT declare .process("Resources")
             // here.  That embeds Bundle.module in the binary, which fatalErrors
