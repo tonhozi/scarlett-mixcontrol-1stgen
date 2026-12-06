@@ -1,152 +1,160 @@
 import SwiftUI
 import ScarlettCore
 
-/// The matrix mixer view — Control 2 style.
-///
-/// Top bar: bus tabs (Mix M1..Mn).
-/// Below: horizontally scrolling row of `ChannelStrip`s, one per matrix
-/// channel we expose.  We show at least 14 (the 8i6-era default), and expand
-/// to cover every physical input on devices that have more — the 18i6/18i8/
-/// 18i20 have 18 real inputs, so all 18 matrix slots are useful there.
+/// A bounded console viewport: input strips scroll, the selected output stays
+/// within its own rack, and every local navigation control remains usable.
 @MainActor
 struct MatrixMixerView: View {
     @Bindable var state: MixerState
-    private var visibleChannels: Range<Int> {
-        let physicalInputs = state.profile.sources.filter {
-            $0.category == .analog || $0.category == .digital
-        }.count
-        return 0..<min(state.profile.matrixInputCount, max(14, physicalInputs))
+    @State private var search = ""
+    @State private var outputLabel = "Monitor"
+    @Environment(\.compactConsole) private var compact
+
+    private var channels: [Int] {
+        (0..<state.profile.matrixInputCount).filter { channel in
+            search.isEmpty || "\(channel + 1) \(state.mixerNames[channel]) \(state.mixerSources[channel].displayName)"
+                .localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    private var selectedOutput: (label: String, outputs: [PhysicalOutput])? {
+        state.physicalOutputGroups.first { $0.label == outputLabel } ?? state.physicalOutputGroups.first
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            busTabs
-            strips
+        GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                VStack(spacing: 0) {
+                    mixTabs
+                    HStack(spacing: 6) {
+                        Text("Channels")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                                        .foregroundStyle(Theme.textSecondary)
+                            .padding(.trailing, 8)
+                        ForEach(Array(stride(from: 0, to: state.profile.matrixInputCount, by: 8)), id: \.self) { first in
+                            Button("\(first + 1)–\(min(first + 8, state.profile.matrixInputCount))") {
+                                search = ""
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    proxy.scrollTo(first, anchor: .topLeading)
+                                }
+                            }
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .buttonStyle(.bordered)
+                            .help("Scroll to channel \(first + 1)")
+                        }
+                        Spacer(minLength: 12)
+                        Menu {
+                            ForEach(state.physicalOutputGroups, id: \.label) { group in
+                                Button(group.label) { outputLabel = group.label }
+                            }
+                        } label: {
+                            Label(selectedOutput?.label ?? "Outputs", systemImage: "speaker.wave.2")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 136)
+                        }
+                        .accessibilityLabel("Output strip")
+                        .menuStyle(.borderlessButton)
+                        .frame(width: 148)
+                        .fixedSize()
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(height: compact ? 34 : 42)
+                    .background(Theme.panel.opacity(0.45))
+
+                    HStack(alignment: .top, spacing: 0) {
+                        ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                            HStack(alignment: .top, spacing: 3) {
+                                ForEach(channels, id: \.self) { channel in
+                                    ChannelStrip(channel: channel, state: state)
+                                        .id(channel)
+                                }
+                                if channels.isEmpty {
+                                    ContentUnavailableView.search(text: search)
+                                        .frame(width: 320, height: 300)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 12)
+                            .padding(.bottom, 24)
+                        }
+                        .defaultScrollAnchor(.topLeading)
+                        .scrollIndicators(.visible)
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .accessibilityLabel("Mixer channels")
+
+                        Rectangle().fill(Theme.divider).frame(width: 1)
+                        ScrollView(.vertical, showsIndicators: true) {
+                            if let group = selectedOutput {
+                                OutputStrip(state: state, title: group.label,
+                                            outputs: group.outputs,
+                                            showDim: group.outputs.first?.wValue == state.monitorPairLeftWValue)
+                                    .padding(.top, 12)
+                                    .padding(.bottom, 24)
+                            }
+                        }
+                        .frame(width: 168)
+                        .background(Theme.panel.opacity(0.45))
+                        .accessibilityLabel("Output rack")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                }
+                .environment(\.faderHeight, min(400, max(compact ? 120 : 170, geometry.size.height - 384)))
+            }
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Mixer").font(.title3).bold().foregroundStyle(Theme.textPrimary)
-            Spacer()
-            Text("Pick a bus tab to set its per-channel gains. Use the strips' source pickers to wire signals in.")
-                .font(.caption).foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: 320)
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textSecondary)
+            TextField("Search", text: $search)
+                .textFieldStyle(.plain)
+                .accessibilityLabel("Find a channel")
+            if !search.isEmpty {
+                Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear channel search")
+            }
         }
+        .font(.system(size: 11))
+        .padding(8)
+        .frame(width: 160)
+        .background(Theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
     }
 
-    private var busTabs: some View {
-        HStack(spacing: 4) {
-            ForEach(state.matrixBuses) { bus in
-                let selected = state.selectedBus == bus
-                Button {
-                    state.selectedBus = bus
-                } label: {
-                    Text(bus.displayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 60, height: 28)
-                        .background(selected ? Theme.muteActive : Theme.panelRaised)
-                        .foregroundStyle(selected ? .white : Theme.textSecondary)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+    private var mixTabs: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<state.stereoPairCount, id: \.self) { pair in
+                let selected = state.selectedBus.stereoPairIndex == pair
+                Button { state.selectedBus = .fromMatrixIndex(pair * 2) } label: {
+                    VStack(spacing: 3) {
+                        Text("MIX \(pair * 2 + 1)–\(pair * 2 + 2)")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    }
+                    .frame(width: 88, height: 30)
+                    .foregroundStyle(selected ? Theme.labelInk : Theme.textSecondary)
+                    .background(selected ? Theme.brass : Theme.panel)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .contextMenu { copyMixMenuItems(targetBus: bus) }
+                .accessibilityLabel("Mix \(pair * 2 + 1)–\(pair * 2 + 2)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer()
-            FeedbackButton(action: { state.clearMaxPeaks(); return true }) { phase in
-                FeedbackPill(phase: phase, icon: "arrow.counterclockwise",
-                             title: "Clear peaks", doneTitle: "Cleared")
+            Spacer(minLength: 8)
+            searchField
+            Button { state.clearMaxPeaks() } label: {
+                Image(systemName: "arrow.counterclockwise").frame(width: 30, height: 30)
             }
-            .buttonStyle(.pill)
-            .fixedSize()
-            .help("Reset the red max-peak tick on every strip.")
-
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear peaks")
+            .help("Clear held peak levels")
             MasterMuteButton(state: state)
-
-            FeedbackButton(action: { await state.saveToFlash() }) { phase in
-                FeedbackPill(phase: phase, icon: "internaldrive",
-                             title: "Save to hardware", doneTitle: "Saved")
-            }
-            .buttonStyle(.pill)
-            .fixedSize()
-            .disabled(!state.isConnected)
-            .help("Persist current settings to device flash so they survive a power cycle.")
-
-            outputsMenu
-                .help("Choose which output pairs are pinned as strips on the right, and which get a slider in the menu bar panel.")
+                .disabled(!state.canControlHardware)
         }
-    }
-
-    /// Menu of output pairs — check to pin a pair's strip in the mixer, or
-    /// to give it a slider in the menu bar panel.
-    private var outputsMenu: some View {
-        Menu {
-            Section("Show in mixer") {
-                ForEach(state.physicalOutputGroups, id: \.label) { group in
-                    Toggle(isOn: Binding(
-                        get: { state.visiblePairLabels.contains(group.label) },
-                        set: { _ in state.userToggleOutputPairVisible(label: group.label) }
-                    )) {
-                        Text(group.label)
-                    }
-                }
-            }
-            if !state.menuBarEligibleGroups.isEmpty {
-                Section("Show in menu bar") {
-                    ForEach(state.menuBarEligibleGroups, id: \.label) { group in
-                        Toggle(isOn: Binding(
-                            get: { state.menuBarPairLabels.contains(group.label) },
-                            set: { _ in state.userToggleMenuBarOutput(label: group.label) }
-                        )) {
-                            Text(group.label)
-                        }
-                    }
-                }
-            }
-        } label: {
-            // The chevron marks this as a menu rather than an action.
-            Pill(icon: "rectangle.split.3x1", title: "Outputs", trailingIcon: "chevron.down")
-        }
-        // A `.borderlessButton` menu doesn't draw the label's background
-        // (`ThemedMenuPicker` relies on that for its flat look); a
-        // button-style menu draws the pill as-is.
-        .menuStyle(.button)
-        .buttonStyle(.pill)
-        .menuIndicator(.hidden)
-        .fixedSize()
-    }
-
-    /// Context-menu items for a bus tab — copy this pair's settings to one
-    /// of the other two pairs.  Right-click any bus tab to access.
-    @ViewBuilder
-    private func copyMixMenuItems(targetBus: MixBus) -> some View {
-        let sourcePair = targetBus.stereoPairIndex ?? 0
-        let pairLabel: (Int) -> String = { p in "M\(p*2 + 1)+M\(p*2 + 2)" }
-        ForEach(0..<state.stereoPairCount, id: \.self) { dest in
-            if dest != sourcePair {
-                Button("Copy \(pairLabel(sourcePair)) → \(pairLabel(dest))") {
-                    state.userCopyMixPair(from: sourcePair, to: dest)
-                }
-            }
-        }
-    }
-
-    private var strips: some View {
-        HStack(alignment: .top, spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(visibleChannels, id: \.self) { ch in
-                        ChannelStrip(channel: ch, state: state)
-                    }
-                }
-                .padding(.vertical, StripLayout.pinnedOutset)
-            }
-            if state.hasPinnedDawReturn {
-                PinnedDawStrip(state: state)
-            }
-            PinnedMasterStrip(state: state)
-        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 }

@@ -29,6 +29,7 @@ final class MixerState {
     var firmware: String = "—"
     var serial: String = "—"
     private(set) var hardwareControlsEnabled = false
+    var canControlHardware: Bool { isConnected && hardwareControlsEnabled }
 
     /// Unlocking permits future user edits; it never reapplies a saved mix.
     func userSetHardwareControlsEnabled(_ enabled: Bool) {
@@ -45,8 +46,11 @@ final class MixerState {
         hardwareControlsEnabled = false
     }
 
-    /// Active device profile — falls back to 8i6 layout before connect.
-    var profile: DeviceProfile { device?.profile ?? .scarlett8i6 }
+    private var lastKnownProfile: DeviceProfile = DeviceProfile.forProductID(
+        UInt16(clamping: UserDefaults.standard.integer(forKey: "scarlett.lastConnectedProduct"))) ?? .scarlett18i8
+
+    /// Keep the correct channel layout when a known interface disconnects.
+    var profile: DeviceProfile { device?.profile ?? lastKnownProfile }
 
     /// Mix buses M1..Mn for the connected device.
     var matrixBuses: [MixBus] { profile.matrixOutputBuses }
@@ -279,6 +283,12 @@ final class MixerState {
     }
 
     init() {
+        // Local labels and the correct strip dimensions do not depend on an
+        // available USB endpoint. This path never sends hardware writes.
+        restoringProfileState = true
+        prepareState(for: lastKnownProfile)
+        loadPersistedState()
+        restoringProfileState = false
         installCoreAudioListener()
         // Defer USB work so the window can appear before we sync-read the
         // matrix (100+ control transfers when a device is connected).
@@ -309,6 +319,12 @@ final class MixerState {
                 connection = .unsupported(dev.profile)
                 return
             }
+            lastKnownProfile = dev.profile
+            UserDefaults.standard.set(Int(dev.profile.productID), forKey: "scarlett.lastConnectedProduct")
+            // Enumeration alone does not prove the control endpoint responds.
+            // Don't clear the displayed mix or announce a successful connect
+            // when every hardware read is failing.
+            _ = try dev.getSampleRate()
             self.device = dev
             restoringProfileState = true
             prepareState(for: dev.profile)
@@ -325,6 +341,7 @@ final class MixerState {
         } catch ScarlettError.deviceNotFound {
             restoringProfileState = false
             self.device = nil
+            syncLocked = false
             // Clear meters so we don't show stale levels frozen from before.
             peaks = .empty
             peaksHeld = .empty
@@ -338,6 +355,7 @@ final class MixerState {
         } catch {
             restoringProfileState = false
             self.device = nil
+            syncLocked = false
             peaks = .empty
             peaksHeld = .empty
             if connection != .disconnected("\(error)") {
@@ -514,8 +532,7 @@ final class MixerState {
     /// immediately afterwards.  This prevents an 8-bus device's M7/M8 and
     /// output destinations from leaking into a later 6-bus connection.
     private func prepareState(for profile: DeviceProfile) {
-        routes = Dictionary(uniqueKeysWithValues:
-            profile.physicalOutputs.map { ($0.wValue, MixBus.off) })
+        routes = [:]
         captureRoutes = [:]
         selectedBus = profile.matrixOutputBuses.first ?? .m1
 
@@ -557,15 +574,15 @@ final class MixerState {
     }
 
     private func ensureRouteSlots(for profile: DeviceProfile) {
-        for out in profile.physicalOutputs where routes[out.wValue] == nil {
-            routes[out.wValue] = .off
-        }
+        let valid = Set(profile.physicalOutputs.map(\.wValue))
+        routes = routes.filter { valid.contains($0.key) }
     }
 
     /// Route helpers for the pinned Monitor / Phones master strips (wValue 0..3).
     func route(forOutput wValue: UInt16) -> MixBus { routes[wValue] ?? .off }
 
     func userSetRoute(wValue: UInt16, to source: MixBus) {
+        guard canControlHardware else { return }
         routes[wValue] = source
         saveRoutes()
         guard let dev = device else { return }
@@ -980,6 +997,7 @@ final class MixerState {
     /// pushes the same attenuation to every output in the pair.
     /// No-op on pairs without a functional gain stage (digital outs).
     func userSetPairAtten(leftWValue: UInt16, db: Double) {
+        guard canControlHardware else { return }
         guard profile.hasGainStage(wValue: leftWValue) else { return }
         pairAttens[leftWValue] = db
         guard let dev = device else { return }
@@ -994,6 +1012,7 @@ final class MixerState {
     /// Mute/unmute one physical output (one side of a pair).
     /// No-op on outputs without a functional gain stage (digital outs).
     func userSetOutputMute(wValue: UInt16, muted: Bool) {
+        guard canControlHardware else { return }
         guard profile.hasGainStage(wValue: wValue) else { return }
         outputMutes[wValue] = muted
         guard let dev = device else { return }
@@ -1023,6 +1042,7 @@ final class MixerState {
     }
 
     func userSetMasterMute(_ muted: Bool) {
+        guard canControlHardware else { return }
         masterMuted = muted
         guard let dev = device else { return }
         writeAsync { try? dev.setMute(.master, muted: muted) }
@@ -1031,12 +1051,14 @@ final class MixerState {
     // MARK: - Input switches
 
     func userSetImpedance(channel: Int, mode: Impedance) {
+        guard canControlHardware else { return }
         if channel == 1 { impedance1 = mode } else if channel == 2 { impedance2 = mode }
         guard let dev = device else { return }
         writeAsync { try? dev.setImpedance(channel: channel - 1, mode: mode) }
     }
 
     func userSetHiLo(channel: Int, hi: Bool) {
+        guard canControlHardware else { return }
         if channel == 3 { hi3 = hi } else if channel == 4 { hi4 = hi }
         guard let dev = device else { return }
         writeAsync { try? dev.setHiLoGain(channel: channel, hi: hi) }
@@ -1045,11 +1067,13 @@ final class MixerState {
     // MARK: - Routing
 
     func userSetRoute(_ route: Route, to source: MixBus) {
+        guard canControlHardware else { return }
         userSetRoute(wValue: route.rawValue, to: source)
     }
 
     /// Set what the DAW sees on USB capture channel `channel`.  Persists and pushes to the device.
     func userSetCaptureRoute(channel: Int, to source: MixBus) {
+        guard canControlHardware else { return }
         let maxCh = profile.captureChannelCount + profile.loopbackChannelCount - 1
         guard (0...maxCh).contains(channel) else { return }
         captureRoutes[channel] = source
@@ -1061,6 +1085,7 @@ final class MixerState {
     // MARK: - Monitor mono
 
     func userSetMonitorMono(_ enabled: Bool) {
+        guard canControlHardware else { return }
         monitorMono = enabled
         saveMonitorMono()
         guard let dev = device else { return }
@@ -1083,12 +1108,14 @@ final class MixerState {
     // MARK: - Device config
 
     func userSetClock(_ src: ClockSource) {
+        guard canControlHardware else { return }
         clock = src
         guard let dev = device else { return }
         writeAsync { try? dev.setClockSource(src) }
     }
 
     func userSetSampleRate(_ hz: UInt32) {
+        guard canControlHardware else { return }
         sampleRate = hz
         guard let dev = device else { return }
         writeAsync { try? dev.setSampleRate(hz) }
@@ -1158,6 +1185,7 @@ final class MixerState {
     static func isLeftSide(of bus: MixBus) -> Bool { bus.isLeftOfPair }
 
     func userSetMixerSource(channel: Int, source: SignalSource) {
+        guard canControlHardware else { return }
         guard (0..<18).contains(channel) else { return }
         // Steal the source from any other channel that holds it.  Contrary to
         // x42's notes, the firmware accepts double-assignment — confirmed on
@@ -1264,6 +1292,7 @@ final class MixerState {
     /// Linking pans the pair hard L/R on every bus; unlinking centers both
     /// channels — same as Focusrite MixControl.
     func userToggleLink(channel ch: Int) {
+        guard canControlHardware else { return }
         let left = Self.leftOfPair(ch)
         let linking = !linkedPairs.contains(left)
         if linking {
@@ -1284,6 +1313,7 @@ final class MixerState {
     /// (L and R) in that pair to the device.  If the channel is in a linked
     /// stereo pair, the partner's level for the same pair moves with it.
     func userSetMixerLevel(channel: Int, pair: Int, level: Double) {
+        guard canControlHardware else { return }
         guard (0..<18).contains(channel), (0..<stereoPairCount).contains(pair) else { return }
         mixerLevels[channel][pair] = level
         pushBusPair(channel: channel, pair: pair)
@@ -1298,6 +1328,7 @@ final class MixerState {
     /// center when within ±0.04.  A linked partner mirrors the pan, so the
     /// pair's width stays symmetric.
     func userSetMixerPan(channel: Int, pair: Int, pan: Double) {
+        guard canControlHardware else { return }
         guard (0..<18).contains(channel), (0..<stereoPairCount).contains(pair) else { return }
         let snapped = abs(pan) < 0.04 ? 0 : max(-1, min(1, pan))
         mixerPans[channel][pair] = snapped
@@ -1685,6 +1716,7 @@ final class MixerState {
     /// Hardware switches (impedance / hi-lo), clock, sample rate and master
     /// output attenuation are left alone.
     func userResetRoutingAndMatrix() {
+        guard canControlHardware else { return }
         let p = profile
         ensureRouteSlots(for: p)
 
@@ -1795,6 +1827,7 @@ final class MixerState {
     /// Set the channel-wide mute directly (no toggle, no link propagation).
     /// Used by callers that drive multiple channels in concert (`PinnedDawStrip`).
     func userSetMixerMute(channel: Int, muted: Bool) {
+        guard canControlHardware else { return }
         guard (0..<18).contains(channel) else { return }
         mixerMutes[channel] = muted
         pushAllCells(forChannel: channel)
@@ -1805,6 +1838,7 @@ final class MixerState {
     /// Affects every bus the channel feeds — that's the standard mixer
     /// UX (M = silence this channel everywhere).
     func userToggleMixerMute(channel: Int) {
+        guard canControlHardware else { return }
         guard (0..<18).contains(channel) else { return }
         let newValue = !mixerMutes[channel]
         mixerMutes[channel] = newValue
@@ -1821,6 +1855,7 @@ final class MixerState {
     /// non-soloed channel goes silent globally), so we re-push the
     /// entire 18 × N matrix.
     func userToggleMixerSolo(channel: Int) {
+        guard canControlHardware else { return }
         guard (0..<18).contains(channel) else { return }
         let newValue = !mixerSolos[channel]
         mixerSolos[channel] = newValue
@@ -1869,6 +1904,7 @@ final class MixerState {
     /// pans live per-pair; mute/solo are per-cell so both members of the
     /// destination pair get updated.
     func userCopyMixPair(from sourcePair: Int, to destPair: Int) {
+        guard canControlHardware else { return }
         guard sourcePair != destPair,
               (0..<stereoPairCount).contains(sourcePair),
               (0..<stereoPairCount).contains(destPair) else { return }
@@ -1888,6 +1924,7 @@ final class MixerState {
     // MARK: - Master section helpers
 
     func userToggleDim() {
+        guard canControlHardware else { return }
         dimEnabled.toggle()
         guard device != nil else { return }
         let monLeft = monitorPairLeftWValue
@@ -1905,6 +1942,7 @@ final class MixerState {
     /// USB writes so it saves what the UI shows; returns false if the
     /// transfer failed.
     func saveToFlash() async -> Bool {
+        guard canControlHardware else { return false }
         guard let dev = device else { return false }
         let failure: Error? = await withCheckedContinuation { cont in
             writeAsync {

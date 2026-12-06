@@ -1,239 +1,182 @@
 import SwiftUI
 import ScarlettCore
 
-/// A vertical mixer strip for one matrix channel in the currently selected bus.
-/// Layout mirrors Focusrite Control 2: name + source + colored underline at top,
-/// fader with dB scale and meter in the middle, M/S buttons at the bottom.
+/// Names are local metadata; only the source, gain, pan, and switches need
+/// the hardware lock. A fixed strip width prevents controls spilling out.
 @MainActor
 struct ChannelStrip: View {
     let channel: Int
     @Bindable var state: MixerState
     @Environment(\.faderHeight) private var faderHeight
-    @State private var editingName: Bool = false
-    @State private var nameDraft: String = ""
+    @State private var nameDraft = ""
     @FocusState private var nameFocused: Bool
+    private var defaultName: String { "Channel \(channel + 1)" }
+    private func displayedName(_ stored: String) -> String { stored.isEmpty ? defaultName : stored }
 
     var body: some View {
         let source = state.mixerSources[channel]
-        let isMuted = state.mixerMutes[channel]
-        let isSoloed = state.mixerSolos[channel]
-
         VStack(spacing: StripLayout.vSpacing) {
             header(source: source)
             inputSwitch(source: source)
                 .frame(height: StripLayout.switchRowHeight)
-            panSlider
-                .frame(height: StripLayout.panRowHeight)
-            fader
-                .frame(height: faderHeight)
-            peakReadout
-                .frame(height: StripLayout.peakReadoutHeight)
-            mutesolo(isMuted: isMuted, isSoloed: isSoloed)
-                .frame(height: StripLayout.controlsHeight)
+                .disabled(!state.canControlHardware)
+            panSlider.frame(height: StripLayout.panRowHeight)
+            fader.frame(height: faderHeight)
+            peakReadout.frame(height: StripLayout.peakReadoutHeight)
+            mutesolo.frame(height: StripLayout.controlsHeight)
         }
         .frame(width: StripLayout.width)
         .padding(.vertical, StripLayout.cardPaddingV)
         .padding(.horizontal, 6)
-        .background(Theme.panel)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            // Subtle border to make linked pairs visually obvious.
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(state.isLinked(channel) ? Theme.muteActive.opacity(0.45) : .clear, lineWidth: 1)
-        )
-    }
-
-    // MARK: - Contextual hardware-input switch
-    //
-    // When this strip's source is one of the device's software-configurable
-    // hardware inputs (per profile.impedanceChannels / hiLoChannels), surface
-    // the relevant switch right here on the strip
-    // so the user doesn't have to navigate elsewhere.  Otherwise reserve
-    // the same vertical space (an empty placeholder) to keep strip heights
-    // consistent across the row.
-
-    @ViewBuilder
-    private func inputSwitch(source: SignalSource) -> some View {
-        switch source {
-        case .analog1:
-            ImpedanceSwitch(value: Binding(
-                get: { state.impedance1 },
-                set: { state.userSetImpedance(channel: 1, mode: $0) }
-            ))
-        case .analog2:
-            ImpedanceSwitch(value: Binding(
-                get: { state.impedance2 },
-                set: { state.userSetImpedance(channel: 2, mode: $0) }
-            ))
-        case .analog3:
-            HiLoSwitch(value: Binding(
-                get: { state.hi3 },
-                set: { state.userSetHiLo(channel: 3, hi: $0) }
-            ))
-        case .analog4:
-            HiLoSwitch(value: Binding(
-                get: { state.hi4 },
-                set: { state.userSetHiLo(channel: 4, hi: $0) }
-            ))
-        default:
-            // Reserve the same vertical footprint so every strip aligns.
-            Color.clear.frame(height: 22)
+        .background(LinearGradient(colors: [Theme.stripTop, Theme.stripBottom], startPoint: .top, endPoint: .bottom))
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5)
+            .strokeBorder(nameFocused ? Theme.brass : Theme.divider.opacity(0.55), lineWidth: 1))
+        .onAppear { nameDraft = displayedName(state.mixerNames[channel]) }
+        .onChange(of: nameFocused) { _, focused in
+            if !focused { commitName() }
+        }
+        .onChange(of: state.mixerNames[channel]) { _, value in
+            if !nameFocused { nameDraft = displayedName(value) }
         }
     }
-
-    // MARK: - Header
 
     private func header(source: SignalSource) -> some View {
-        VStack(spacing: 3) {
-            nameField
-            Spacer(minLength: 0)
-            ThemedMenuPicker(
-                options: state.matrixSourceOptions,
-                displayName: { $0.displayName },
-                selection: Binding(
-                    get: { state.mixerSources[channel] },
-                    set: { state.userSetMixerSource(channel: channel, source: $0) }
-                )
-            )
-
-            Rectangle()
-                .fill(source.accentColor)
-                .frame(height: 2)
-                .padding(.horizontal, 2)
-        }
-        // Fixed like the pinned strips' headers, so the rows below line up.
-        .frame(height: StripLayout.headerHeight, alignment: .bottom)
-    }
-
-    /// Channel name — defaults to "Ch N", double-click to rename.
-    private var nameField: some View {
-        let stored = state.mixerNames[channel]
-        let displayed = stored.isEmpty ? "Ch \(channel + 1)" : stored
-        return Group {
-            if editingName {
-                TextField("Name", text: $nameDraft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .focused($nameFocused)
-                    .onSubmit { commitName() }
-                    .onExitCommand { editingName = false }
-                    .onAppear {
-                        nameDraft = stored
-                        nameFocused = true
-                    }
-            } else {
-                Text(displayed)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        nameDraft = stored
-                        editingName = true
-                    }
-                    .help("Double-click to rename")
+        VStack(spacing: 6) {
+            HStack {
+                Text(String(format: "%02d", channel + 1))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                Spacer()
             }
+            .foregroundStyle(Theme.textPrimary.opacity(0.75))
+            .padding(.horizontal, 3)
+
+            TextField(text: $nameDraft, prompt: Text("Channel \(channel + 1)").foregroundColor(Theme.labelInk.opacity(0.65))) {
+                Text("Channel \(channel + 1) name")
+            }
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.labelInk)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 5)
+                .frame(height: 27)
+                .background(Theme.labelPaper)
+                .clipShape(RoundedRectangle(cornerRadius: 2))
+                .focused($nameFocused)
+                .onSubmit { commitName(); nameFocused = false }
+                .onExitCommand { nameDraft = displayedName(state.mixerNames[channel]); nameFocused = false }
+                .accessibilityLabel("Channel \(channel + 1) name")
+                .help("Rename channel")
+
+            if state.canControlHardware {
+                ThemedMenuPicker(options: state.matrixSourceOptions,
+                displayName: { $0.displayName },
+                selection: Binding(get: { state.mixerSources[channel] },
+                    set: { state.userSetMixerSource(channel: channel, source: $0) }),
+                width: StripLayout.width)
+                .accessibilityLabel("Channel \(channel + 1) source")
+            } else {
+                HStack {
+                    Text(source.displayName).font(.system(size: 11, weight: .medium))
+                    Spacer(minLength: 2)
+                    Image(systemName: "lock").font(.system(size: 8))
+                }
+                .foregroundStyle(Theme.textPrimary.opacity(0.85))
+                .padding(.horizontal, 6)
+                .frame(height: 20)
+                .help("Source assignment locked")
+            }
+            Rectangle().fill(source.accentColor).frame(height: 2)
         }
+        .frame(height: StripLayout.headerHeight)
     }
 
     private func commitName() {
-        let trimmed = nameDraft.trimmingCharacters(in: .whitespaces)
-        state.userSetChannelName(channel: channel, name: trimmed)
-        editingName = false
+        let trimmed = String(nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+        let name = trimmed == defaultName ? "" : trimmed
+        if state.mixerNames[channel] != name {
+            state.userSetChannelName(channel: channel, name: name)
+        }
+        nameDraft = displayedName(name)
     }
 
-    // MARK: - Fader column
-
-    private var fader: some View {
-        let pair = MixerState.pairIndex(of: state.selectedBus)
-        let level = state.mixerLevels[channel][pair]
-        let source = state.mixerSources[channel]
-
-        return HStack(alignment: .center, spacing: 4) {
-            VerticalFader(db: Binding(
-                get: { level },
-                set: { state.userSetMixerLevel(channel: channel, pair: pair, level: $0) }
-            ))
-            .opacity(state.mixerMutes[channel] ? 0.4 : 1.0)
-            .contextMenu {
-                Button("Reset fader to 0 dB") {
-                    state.userSetMixerLevel(channel: channel, pair: pair, level: 0)
-                }
-            }
-
-            // Reads peaks/peaksHeld/peaksMax internally → isolated from the
-            // outer strip body so 20 Hz meter updates only re-render this
-            // small view, not the whole strip (faders, pickers, buttons, …).
-            StripMeter(state: state, source: source, profile: state.profile)
-
-            DbScale()
+    @ViewBuilder
+    private func inputSwitch(source: SignalSource) -> some View {
+        if source == .analog1 && state.profile.impedanceChannels.contains(1) {
+            ImpedanceSwitch(value: Binding(get: { state.impedance1 },
+                set: { state.userSetImpedance(channel: 1, mode: $0) }))
+        } else if source == .analog2 && state.profile.impedanceChannels.contains(2) {
+            ImpedanceSwitch(value: Binding(get: { state.impedance2 },
+                set: { state.userSetImpedance(channel: 2, mode: $0) }))
+        } else if source == .analog3 && state.profile.hiLoChannels.contains(3) {
+            HiLoSwitch(value: Binding(get: { state.hi3 }, set: { state.userSetHiLo(channel: 3, hi: $0) }))
+        } else if source == .analog4 && state.profile.hiLoChannels.contains(4) {
+            HiLoSwitch(value: Binding(get: { state.hi4 }, set: { state.userSetHiLo(channel: 4, hi: $0) }))
+        } else {
+            Text("—").font(.system(size: 10)).foregroundStyle(Theme.textSecondary.opacity(0.4))
         }
-        .frame(height: faderHeight)
     }
 
     private var panSlider: some View {
         let pair = MixerState.pairIndex(of: state.selectedBus)
         let pan = state.mixerPans[channel][pair]
-        return VStack(spacing: 1) {
-            Slider(
-                value: Binding(
-                    get: { pan },
-                    set: { state.userSetMixerPan(channel: channel, pair: pair, pan: $0) }
-                ),
-                in: -1...1
-            )
-            .controlSize(.mini)
-            .contextMenu {
-                Button("Reset pan to center") {
-                    state.userSetMixerPan(channel: channel, pair: pair, pan: 0)
-                }
+        return VStack(spacing: 3) {
+            HStack {
+                Text("L")
+                Spacer()
+                Text(abs(pan) < 0.02 ? "PAN · C" : "PAN · \(pan < 0 ? "L" : "R")\(Int(abs(pan) * 100))")
+                Spacer()
+                Text("R")
             }
-            Text(panLabel(pan))
-                .font(.system(size: 8, design: .monospaced))
-                .foregroundStyle(Theme.textSecondary)
+            .font(.system(size: 8, weight: .medium, design: .monospaced))
+            .foregroundStyle(Theme.textSecondary)
+            Slider(value: Binding(get: { pan },
+                set: { state.userSetMixerPan(channel: channel, pair: pair, pan: $0) }), in: -1...1)
+                .controlSize(.mini)
+                .tint(Theme.brass)
+                .disabled(!state.canControlHardware)
+                .accessibilityLabel("Channel \(channel + 1) pan")
         }
     }
 
-    private func panLabel(_ pan: Double) -> String {
-        if abs(pan) < 0.02 { return "C" }
-        let pct = Int(round(abs(pan) * 100))
-        return pan < 0 ? "L\(pct)" : "R\(pct)"
+    private var fader: some View {
+        let pair = MixerState.pairIndex(of: state.selectedBus)
+        return HStack(spacing: 5) {
+            VerticalFader(db: Binding(get: { state.mixerLevels[channel][pair] },
+                set: { state.userSetMixerLevel(channel: channel, pair: pair, level: $0) }))
+                .disabled(!state.canControlHardware)
+                .accessibilityLabel("Channel \(channel + 1) level")
+                .opacity(state.mixerMutes[channel] ? 0.4 : 1)
+            StripMeter(state: state, source: state.mixerSources[channel], profile: state.profile)
+            DbScale()
+        }
+        .frame(height: faderHeight)
+        .padding(.horizontal, 4)
     }
 
     private var peakReadout: some View {
         let source = state.mixerSources[channel]
         let pair = MixerState.pairIndex(of: state.selectedBus)
-        return StripReadout(
-            state: state,
-            faderDb: state.mixerLevels[channel][pair],
+        return StripReadout(state: state, faderDb: state.mixerLevels[channel][pair],
             faderMuted: state.mixerMutes[channel],
             maxPeak: { StripMeter.level(from: $0.peaksMax, source: source, profile: $0.profile) },
-            resetHelp: "Click to reset this channel's max peak"
-        ) { state.clearMaxPeak(forSource: source) }
+            resetHelp: "Clear this channel's peak") { state.clearMaxPeak(forSource: source) }
     }
 
-    // MARK: - Mute / Solo
-
-    private func mutesolo(isMuted: Bool, isSoloed: Bool) -> some View {
-        HStack(spacing: 3) {
-            Spacer(minLength: 0)
-            StripButton(letter: "M", active: isMuted, activeColor: Theme.muteActive) {
+    private var mutesolo: some View {
+        HStack(spacing: 5) {
+            StripButton(letter: "M", active: state.mixerMutes[channel], activeColor: Theme.muteActive) {
                 state.userToggleMixerMute(channel: channel)
             }
-            StripButton(letter: "S", active: isSoloed, activeColor: Theme.soloActive) {
+            .accessibilityLabel("Mute channel \(channel + 1)")
+            StripButton(letter: "S", active: state.mixerSolos[channel], activeColor: Theme.soloActive) {
                 state.userToggleMixerSolo(channel: channel)
             }
-            LinkButton(active: state.isLinked(channel)) {
-                state.userToggleLink(channel: channel)
-            }
-            Spacer(minLength: 0)
+            .accessibilityLabel("Solo channel \(channel + 1)")
+            LinkButton(active: state.isLinked(channel)) { state.userToggleLink(channel: channel) }
         }
+        .disabled(!state.canControlHardware)
     }
-
 }
 
 /// Compact Line/Instrument toggle for the combo-input strips (Analog 1, 2).

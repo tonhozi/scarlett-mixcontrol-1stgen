@@ -43,10 +43,7 @@ struct PresetsView: View {
                     Panel(title: "Save current state") {
                         cardContent {
                             saveRow
-                            Text("Saves routing, the matrix and channel names, but not output volumes, so loading a preset never changes your listening level. Saving under an existing name replaces that preset.")
-                                .font(.caption).foregroundStyle(Theme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .help("Captures output routing, matrix sources / gains / pans / mutes / solos, channel names, stereo-link state, and which bus is in view. Output volumes (Monitor, Phones) are not included.")
+
                         }
                     }
                     Panel(title: "Snapshot files") {
@@ -60,12 +57,11 @@ struct PresetsView: View {
                                 Button { importSnapshot(state: state) } label: {
                                     Pill(icon: "folder", title: "Open snapshot…", size: .row)
                                 }
+                                .disabled(!state.canControlHardware)
                                 .buttonStyle(.pill)
                                 .fixedSize()
                             }
-                            Text("Back up the current state to a .scmx file or move it to another Mac. With the Dock icon shown, also in the File menu (⌘S / ⌘O).")
-                                .font(.caption).foregroundStyle(Theme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+
                         }
                     }
                 }
@@ -78,7 +74,7 @@ struct PresetsView: View {
                         }
                     }
                     if state.presets.isEmpty {
-                        Text("No saved presets yet — save one above.")
+                        Text("No saved presets")
                             .font(.caption).foregroundStyle(Theme.textSecondary)
                             .padding(.top, 2)
                     }
@@ -217,7 +213,7 @@ struct PresetsView: View {
                 .onChange(of: focusedRenameID) { old, new in
                     if old == preset.id, new != preset.id { endRename(preset) }
                 }
-            Text(taken ? "Another preset for this device already uses that name" : "Enter to rename · Esc to cancel")
+            Text(taken ? "Name already in use" : "")
                 .font(.caption2)
                 .foregroundStyle(taken ? Theme.failure : Theme.textSecondary)
         }
@@ -239,7 +235,7 @@ struct PresetsView: View {
                         LoadedBadge(modified: state.loadedPresetModified)
                     }
                 }
-                Text("Built in · the default routing and mix for \(state.profile.modelName)")
+                Text("Built in")
                     .font(.caption2).foregroundStyle(Theme.textSecondary)
             }
             Spacer()
@@ -255,6 +251,7 @@ struct PresetsView: View {
                     }
                 }
                 .buttonStyle(.pill)
+                .disabled(!state.canControlHardware)
                 .fixedSize()
                 // Where the other rows have their delete button.
                 Color.clear.frame(width: 24, height: 22)
@@ -313,6 +310,7 @@ struct PresetsView: View {
                     FeedbackPill(phase: phase, title: "Load", doneTitle: "Loaded",
                                  fill: Self.rowButtonFill, foreground: Theme.textPrimary, size: .row)
                 }
+                .disabled(!state.canControlHardware)
                 .buttonStyle(.pill)
                 .fixedSize()
 

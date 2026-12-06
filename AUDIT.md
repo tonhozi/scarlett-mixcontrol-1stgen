@@ -37,8 +37,7 @@ only requested by an explicit Settings toggle; it was not enabled.
    compact-model pinned DAW layout. Hardware reads supply the mixer display;
    saved names and valid link metadata may be restored without USB writes.
 2. **Hardware writes need a default boundary.** Each USB device handle starts
-   with a locked, thread-safe write gate. The GUI opens in Monitoring only
-   mode. Enabling controls allows future user edits and does not replay saved
+   with a locked, thread-safe write gate. The GUI opens with hardware controls locked. Enabling controls allows future user edits and does not replay saved
    settings. A reconnect creates a newly locked handle. Snapshot import is
    also blocked while controls are locked.
 3. **Concurrent USB access was uncoordinated.** Reads and writes now share a
@@ -82,7 +81,7 @@ only requested by an explicit Settings toggle; it was not enabled.
   `set-route spdif-l daw1`, `save`, and `audit-state --enable-writes`.
 - Visual GUI inspection passed after the Mac was unlocked: the window shows
   Scarlett 18i8 1st Gen, Connected via USB, clock locked, firmware descriptor
-  1100, and Monitoring only. Editing, reset, and flash-save controls are
+  1100, and a locked hardware-access icon. Editing, reset, and flash-save controls are
   disabled. The app was left on the Mixer page with hardware writes locked.
 
 No hardware edit, flash save, firmware update, audio-device default change,
@@ -129,11 +128,12 @@ separate functional validation before relying on them for a session.
 swift test
 ./scripts/make-app.sh
 swift build -c release --product scarlett-cli
+mkdir -p build/audit
 .build/release/scarlett-cli audit-state > build/audit/before-launch.json
 open "build/Scarlett MixControl.app"
 .build/release/scarlett-cli audit-state > build/audit/after-launch.json
 diff -u build/audit/before-launch.json build/audit/after-launch.json
 ```
 
-The executable SHA-256 observed after the reviewed build:
+The executable SHA-256 from the initial audited build, before the interface redesign:
 `43e60ab6ba93c09ad144c7120c19a3436ca5a8c4f587b686738f715583526233`.

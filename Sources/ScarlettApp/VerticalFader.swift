@@ -109,8 +109,9 @@ struct VerticalFader: View {
     @Binding var db: Double
     var axis: DbAxis = .gain
     @Environment(\.faderHeight) private var height
+    @Environment(\.isEnabled) private var isEnabled
 
-    static let knobHeight: CGFloat = 14
+    static let knobHeight: CGFloat = 22
     private let trackWidth: CGFloat = 4
     private let knobWidth: CGFloat = 30
     private var knobHeight: CGFloat { Self.knobHeight }
@@ -152,11 +153,11 @@ struct VerticalFader: View {
                         startPoint: .top, endPoint: .bottom
                     )
                 )
-                .overlay(
-                    Rectangle()
-                        .fill(Color.black.opacity(0.35))
-                        .frame(height: 1)
-                )
+                .overlay(VStack(spacing: 2) {
+                    ForEach(0..<3) { _ in
+                        Rectangle().fill(Color.black.opacity(0.38)).frame(width: 20, height: 1)
+                    }
+                })
                 .frame(width: knobWidth, height: knobHeight)
                 .shadow(color: Theme.faderKnobShadow, radius: 1.5, y: 1)
                 .offset(y: knobY - knobHeight / 2)
@@ -166,9 +167,17 @@ struct VerticalFader: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { drag in
+                    guard isEnabled else { return }
                     db = axis.db(atY: drag.location.y, height: height)
                 }
         )
+        .accessibilityElement(children: .ignore)
+        .accessibilityValue("\(DbAxis.format(db)) decibels")
+        .accessibilityAdjustableAction { direction in
+            guard isEnabled else { return }
+            let step = direction == .increment ? 1.0 : -1.0
+            db = min(axis.top, max(axis.bottom, db + step))
+        }
     }
 }
 
@@ -182,6 +191,18 @@ struct DbScale: View {
 
     private let tickColor = Theme.textSecondary.opacity(0.65)
 
+    private var labeledTicks: [Double] {
+        // Preserve unity and omit labels that would collide in a short fader.
+        var selected: [Double] = [0]
+        for tick in axis.majorTicks where tick != 0 {
+            let position = axis.y(tick, height: height)
+            if selected.allSatisfy({ abs(axis.y($0, height: height) - position) >= 12 }) {
+                selected.append(tick)
+            }
+        }
+        return axis.majorTicks.filter { selected.contains($0) }
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(axis.minorTicks, id: \.self) { db in
@@ -190,7 +211,7 @@ struct DbScale: View {
                     .frame(width: 2, height: 1)
                     .offset(y: axis.y(db, height: height))
             }
-            ForEach(axis.majorTicks, id: \.self) { db in
+            ForEach(labeledTicks, id: \.self) { db in
                 HStack(spacing: 0) {
                     Rectangle()
                         .fill(tickColor)

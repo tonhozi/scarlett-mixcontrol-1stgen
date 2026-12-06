@@ -1,10 +1,10 @@
-> **Reviewed local fork:** this branch starts in **Monitoring only** mode
-> and preserves the interface's existing mix. Hardware writes stay locked
-> until controls are explicitly enabled for the current connection. Automatic
-> update checks and experimental CLI write probes are removed. The diagnostic
-> CLI is read-only. See [AUDIT.md](AUDIT.md) for findings, hardware checks, and
-> remaining limitations; the upstream feature description below is not a
-> claim that every feature has been validated in this fork.
+> **Reviewed fork:** hardware controls start locked. Names, navigation, and
+> layout remain editable. Automatic update checks and CLI write probes are
+> removed. See [AUDIT.md](AUDIT.md) for hardware-control limits and
+> [DESIGN.md](DESIGN.md) for interface guidelines.
+>
+> The upstream feature description below is not a claim that every feature
+> has been validated in this fork.
 
 <div align="center">
 

@@ -23,12 +23,12 @@ struct PinnedDawStrip: View {
             Color.clear.frame(height: StripLayout.panRowHeight)
             fader
             peakReadout
-            controls
+            controls.disabled(!state.canControlHardware)
         }
         .frame(width: StripLayout.width)
-        .padding(.vertical, StripLayout.cardPaddingV + StripLayout.pinnedOutset)
+        .padding(.vertical, StripLayout.cardPaddingV)
         .padding(.horizontal, 6)
-        .background(Theme.panel)
+        .background(LinearGradient(colors: [Theme.stripTop, Theme.stripBottom], startPoint: .top, endPoint: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
@@ -85,6 +85,7 @@ struct PinnedDawStrip: View {
             DbScale()
         }
         .frame(height: faderHeight)
+        .disabled(!state.canControlHardware)
     }
 
     private var peakReadout: some View {
@@ -208,12 +209,12 @@ struct OutputStrip: View {
             Color.clear.frame(height: StripLayout.panRowHeight)
             fader
             peakReadout
-            controls
+            controls.disabled(!state.canControlHardware)
         }
         .frame(width: StripLayout.width)
-        .padding(.vertical, StripLayout.cardPaddingV + StripLayout.pinnedOutset)
+        .padding(.vertical, StripLayout.cardPaddingV)
         .padding(.horizontal, 6)
-        .background(Theme.panel)
+        .background(LinearGradient(colors: [Theme.stripTop, Theme.stripBottom], startPoint: .top, endPoint: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
@@ -262,6 +263,7 @@ struct OutputStrip: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: faderHeight)
+        .disabled(!state.canControlHardware)
     }
 
     /// Max peak of the louder of the two currently-routed sources.

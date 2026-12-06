@@ -204,38 +204,48 @@ struct ThemedMenuPicker<T: Hashable & Identifiable>: View {
     let displayName: (T) -> String
     @Binding var selection: T
     var width: CGFloat? = nil
+    var displayOverride: String? = nil
     var horizontalPadding: CGFloat = 6
     var verticalPadding: CGFloat = 3
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Menu {
-            ForEach(options) { item in
-                Button(displayName(item)) { selection = item }
+        Group {
+            if isEnabled {
+                Menu {
+                    ForEach(options) { item in
+                        Button(displayName(item)) { selection = item }
+                    }
+                } label: { face }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+            } else {
+                face.accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(displayOverride ?? displayName(selection)), locked")
             }
-        } label: {
-            HStack(spacing: 4) {
-                Text(displayName(selection))
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 7, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
-            .frame(width: width)
-            .background(Theme.panelRaised)
-            .clipShape(RoundedRectangle(cornerRadius: 3))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize(horizontal: width == nil, vertical: true)
-        .opacity(isEnabled ? 1.0 : 0.4)
     }
+
+    private var face: some View {
+        HStack(spacing: 4) {
+            Text(displayOverride ?? displayName(selection))
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 2)
+            Image(systemName: isEnabled ? "chevron.up.chevron.down" : "lock")
+                .font(.system(size: 7, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .frame(width: width)
+        .background(Theme.panelRaised)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+
 }
 
 // MARK: - Mute all
@@ -282,6 +292,7 @@ struct MasterMuteButton: View {
                         foreground: muted ? .white : Theme.textSecondary)
         }
         .buttonStyle(.pill)
+        .disabled(!state.canControlHardware)
         .fixedSize()
         .help("Mute every output bus on the device.")
     }

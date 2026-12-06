@@ -57,15 +57,17 @@ struct ScarlettApp: App {
             ContentView(state: state)
                 .background(WindowAccessor { AppController.shared.attachMainWindow($0) })
                 .frame(
-                    minWidth: 1100,
-                    idealWidth: 1340,
+                    minWidth: 780,
+                    idealWidth: 1440,
                     maxWidth: .infinity,
-                    minHeight: 580,
-                    idealHeight: 720,
+                    minHeight: 540,
+                    idealHeight: 860,
                     maxHeight: .infinity
                 )
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 1440, height: 860)
+        .windowStyle(.titleBar)
+        .windowResizability(.automatic)
         .commands {
             // Replace the default File-menu commands so we can plug in
             // snapshot Save/Open.  Removed-by-default items (New Window,

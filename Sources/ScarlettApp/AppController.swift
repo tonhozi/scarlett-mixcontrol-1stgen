@@ -96,16 +96,26 @@ final class AppController {
     func attachMainWindow(_ win: NSWindow) {
         mainWindow = win
 
-        // Let the window content extend behind the title bar so the
-        // sidebar's background can run continuously from the very top of
-        // the window down — otherwise there's a strip of plain title-bar
-        // chrome between the sidebar and the rest of the window.  Applied
-        // per window: SwiftUI builds a fresh one each time it's reopened.
-        win.titlebarAppearsTransparent = true
-        // The sidebar header already shows the name; a visible title
-        // would force the sidebar wide enough to sit behind it.
-        win.titleVisibility = .hidden
-        win.styleMask.insert(.fullSizeContentView)
+        // Keep native window chrome. Mutating fullSizeContentView while
+        // SwiftUI installs its host view can place controls under the title bar.
+        win.titlebarAppearsTransparent = false
+        win.titleVisibility = .visible
+        win.styleMask.insert(.resizable)
+        win.contentMinSize = NSSize(width: 780, height: 540)
+        win.backgroundColor = NSColor(red: 0.065, green: 0.095, blue: 0.125, alpha: 1)
+        win.setFrameAutosaveName("ScarlettConsoleWindow")
+        // A preferred console size can exceed a laptop's available space.
+        // Keep the title bar and resize edges inside the active display.
+        DispatchQueue.main.async {
+            guard let screen = win.screen ?? NSScreen.main else { return }
+            let bounds = screen.visibleFrame
+            var frame = win.frame
+            frame.size.width = min(frame.width, bounds.width)
+            frame.size.height = min(frame.height, bounds.height)
+            frame.origin.x = max(bounds.minX, min(frame.minX, bounds.maxX - frame.width))
+            frame.origin.y = max(bounds.minY, min(frame.minY, bounds.maxY - frame.height))
+            win.setFrame(frame, display: true)
+        }
         // No window restoration: a window closed at quit would otherwise
         // stay closed at the next launch, regardless of `finishLaunching`.
         win.isRestorable = false

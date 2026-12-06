@@ -10,17 +10,6 @@ struct SettingsView: View {
     @State private var loginItem = LoginItem()
     private var updates = UpdateChecker.shared
 
-    private var dockCaption: String {
-        switch (app.showInMenuBar, app.showInDock) {
-        case (true, true):
-            return "Closing the mixer window keeps the app running in the menu bar."
-        case (true, false):
-            return "The app lives in the menu bar only — no Dock icon, no Cmd+Tab entry. Open the mixer from the menu bar panel."
-        default:
-            return "No menu bar icon or panel. Closing the mixer window keeps the app running; click its Dock icon to bring the mixer back. One of the two always stays on."
-        }
-    }
-
     var body: some View {
         Form {
             Section {
@@ -28,10 +17,7 @@ struct SettingsView: View {
                     .disabled(!app.showInDock)
                 Toggle("Show in Dock", isOn: $app.showInDock)
                     .disabled(!app.showInMenuBar)
-                Text(dockCaption)
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+
             }
             Section {
                 Toggle("Launch at login", isOn: Binding(
@@ -60,10 +46,7 @@ struct SettingsView: View {
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(Theme.textSecondary)
                     }
-                    Text("A community replacement for Focusrite's discontinued MixControl, which still launches on modern macOS but no longer detects the hardware.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+
                     Text("Built by @MarecekW.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)

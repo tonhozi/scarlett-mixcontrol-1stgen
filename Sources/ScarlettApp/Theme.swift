@@ -19,10 +19,10 @@ enum AppInfo {
 /// strip uses the same `.frame(height:)` on each section so their bottoms
 /// line up regardless of what content the section actually shows.
 enum StripLayout {
-    static let width:               CGFloat = 100
-    static let headerHeight:        CGFloat = 50
-    static let switchRowHeight:     CGFloat = 22
-    static let panRowHeight:        CGFloat = 30
+    static let width:               CGFloat = 116
+    static let headerHeight:        CGFloat = 82
+    static let switchRowHeight:     CGFloat = 26
+    static let panRowHeight:        CGFloat = 40
     /// Fader / meter column height: fills the mixer page's spare height
     /// (see `MixerPaneView`) within these bounds; `faderHeight` is the
     /// default before the page is measured.
@@ -30,7 +30,7 @@ enum StripLayout {
     static let faderHeightRange:    ClosedRange<CGFloat> = 180...420
     static let peakReadoutHeight:   CGFloat = 18
     /// Bottom controls = single 22-pt row, contents centered.
-    static let controlsHeight:      CGFloat = 22
+    static let controlsHeight:      CGFloat = 28
     static let vSpacing:            CGFloat = 6
     /// Padding inside a strip card, above and below its sections.
     static let cardPaddingV:        CGFloat = 10
@@ -50,68 +50,50 @@ private struct FaderHeightKey: EnvironmentKey {
     static let defaultValue: CGFloat = StripLayout.faderHeight
 }
 
+private struct CompactConsoleKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var compactConsole: Bool {
+        get { self[CompactConsoleKey.self] }
+        set { self[CompactConsoleKey.self] = newValue }
+    }
     var faderHeight: CGFloat {
         get { self[FaderHeightKey.self] }
         set { self[FaderHeightKey.self] = newValue }
     }
 }
 
-// Centralised palette to keep the Control-2-style dark look consistent.
-
+// Blue console surfaces, warm scribble strips, and restrained signal colors.
 enum Theme {
-    /// Main window background (~#171717).
-    static let background = Color(white: 0.09)
-
-    /// Card / panel background — the strip / section surfaces (~#222).
-    static let panel = Color(white: 0.14)
-
-    /// Slightly lifted surface — used for hover / focused / selected (~#2c2c2c).
-    static let panelRaised = Color(white: 0.18)
-
-    /// Subtle divider line.
-    static let divider = Color(white: 0.22)
-
-    /// Primary text.
-    static let textPrimary = Color(white: 0.95)
-
-    /// Secondary / caption text.
-    static let textSecondary = Color(white: 0.55)
-
-    /// Channel underline for analog hardware inputs.
-    static let accentAnalog = Color(red: 0.95, green: 0.35, blue: 0.30)
-
-    /// Channel underline for DAW / playback / PCM.
-    static let accentPlayback = Color(red: 0.30, green: 0.65, blue: 1.00)
-
-    /// Channel underline for mix-bus loops and other.
-    static let accentOther = Color(white: 0.40)
-
-    /// Mute button when engaged (Control 2 uses blue, not red).
-    static let muteActive = Color(red: 0.25, green: 0.50, blue: 0.95)
-
-    /// Solo button when engaged.
-    static let soloActive = Color(red: 0.95, green: 0.70, blue: 0.25)
-
-    /// Fader knob highlight.
-    static let faderKnob = Color(white: 0.78)
-    static let faderKnobShadow = Color.black.opacity(0.5)
-    static let faderTrack = Color(white: 0.06)
-    static let faderTrackFill = Color(white: 0.32)
-    /// Background of numeric readout fields (fader level, max peak).
-    static let readoutField = Color(white: 0.11)
-
-    /// Meter gradient stops.
-    static let meterLow = Color(red: 0.30, green: 0.80, blue: 0.40)
-    static let meterMid = Color(red: 0.95, green: 0.80, blue: 0.20)
-    static let meterHigh = Color(red: 0.95, green: 0.30, blue: 0.25)
-
-    /// Status colours for confirmations ("Saved"), failures and destructive
-    /// actions — the meter's green and red.
+    static let background = Color(red: 0.065, green: 0.095, blue: 0.125)
+    static let panel = Color(red: 0.11, green: 0.18, blue: 0.24)
+    static let panelRaised = Color(red: 0.18, green: 0.27, blue: 0.35)
+    static let stripTop = Color(red: 0.18, green: 0.32, blue: 0.44)
+    static let stripBottom = Color(red: 0.11, green: 0.21, blue: 0.30)
+    static let divider = Color(red: 0.27, green: 0.36, blue: 0.43)
+    static let textPrimary = Color(red: 0.93, green: 0.95, blue: 0.96)
+    static let textSecondary = Color(red: 0.65, green: 0.73, blue: 0.79)
+    static let labelPaper = Color(red: 0.91, green: 0.88, blue: 0.79)
+    static let labelInk = Color(red: 0.12, green: 0.18, blue: 0.23)
+    static let brass = Color(red: 0.86, green: 0.72, blue: 0.42)
+    static let accentAnalog = Color(red: 0.86, green: 0.72, blue: 0.42)
+    static let accentPlayback = Color(red: 0.38, green: 0.76, blue: 0.87)
+    static let accentOther = Color(red: 0.58, green: 0.64, blue: 0.74)
+    static let muteActive = Color(red: 0.76, green: 0.30, blue: 0.29)
+    static let soloActive = brass
+    static let faderKnob = Color(white: 0.80)
+    static let faderKnobShadow = Color.black.opacity(0.55)
+    static let faderTrack = Color(red: 0.035, green: 0.06, blue: 0.085)
+    static let faderTrackFill = Color(red: 0.39, green: 0.52, blue: 0.61)
+    static let readoutField = Color(red: 0.055, green: 0.10, blue: 0.14)
+    static let meterLow = Color(red: 0.35, green: 0.84, blue: 0.59)
+    static let meterMid = Color(red: 0.94, green: 0.78, blue: 0.31)
+    static let meterHigh = Color(red: 0.98, green: 0.34, blue: 0.29)
     static let success = meterLow
     static let failure = meterHigh
-    /// Opacity of a status colour used as a pill fill behind status text.
-    static let statusFillOpacity: Double = 0.25
+    static let statusFillOpacity: Double = 0.22
 }
 
 extension SignalSource {
